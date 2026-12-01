@@ -22,6 +22,17 @@ app = FastAPI(
 	lifespan=lifespan,
 	dependencies=[Depends(get_session, scope="function")],
 )
+
+
+@app.middleware("http")
+async def echo_request_id(request: Request, call_next):
+	request_id = request.headers.get("X-Request-ID")
+	response = await call_next(request)
+	if request_id is not None:
+		response.headers["X-Request-ID"] = request_id
+	return response
+
+
 @app.exception_handler(DeviceAlreadyExistsError)
 async def device_already_exists_handler(
 	request: Request, error: DeviceAlreadyExistsError
