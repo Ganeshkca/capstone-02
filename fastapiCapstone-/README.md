@@ -26,6 +26,20 @@ Open [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) for the interactiv
 
 Uvicorn is the ASGI server, and FastAPI is the ASGI application. ASGI supports asynchronous endpoints such as the simulated probe. The device CRUD handlers use synchronous `def` routes, so FastAPI runs their SQLAlchemy lookups outside the event loop. The async probe currently performs a synchronous SQLAlchemy existence lookup before its simulated await; this is a small-lab trade-off and should be offloaded to a thread pool in production. Unlike ASGI, the older WSGI interface handles requests synchronously.
 
+## Structured Logs
+
+Run NetPulse from the project root with `python -m uvicorn app.main:app --reload`; open [Swagger UI](http://127.0.0.1:8000/docs) to exercise the API. Each request accepts a safe 1-64 character `X-Request-ID` containing letters, numbers, `_` or `-`, or generates a UUID when the header is missing or invalid. The response returns the effective ID.
+
+`request_id` correlates events from one HTTP request. `device_id` identifies a persisted NetPulse device and can appear across many different requests. For example, an online-to-offline transition emits JSON similar to:
+
+```json
+{"event":"device_status_changed","level":"info","timestamp":"2026-12-01T07:31:38.887109Z","request_id":"lab-trace-401","device_id":"RTR-401","old_status":"online","new_status":"offline","logger":"app.services.device_service"}
+```
+
+`INFO` records successful workflow events and `request_completed`; `WARNING` records handled domain errors mapped to 404 or 409; `ERROR` records unexpected exceptions with their type and stack frames before the exception is re-raised to FastAPI. Uvicorn startup and access messages remain plain text.
+
+The JSON logger redacts top-level fields whose exact names are `password`, `token`, `api_key`, `authorization`, or `secret`, regardless of case. This is a last-resort safety net, not permission to log sensitive data. Developers must still avoid logging whole request bodies, personal data, and nested sensitive structures, which the processor does not inspect.
+
 Run the standalone asynchronous probe timing demo from the project root (no database or API server required):
 
 ```bash
