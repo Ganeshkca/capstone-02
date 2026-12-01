@@ -36,6 +36,17 @@ Run NetPulse from the project root with `python -m uvicorn app.main:app --reload
 {"event":"device_status_changed","level":"info","timestamp":"2026-12-01T07:31:38.887109Z","request_id":"lab-trace-401","device_id":"RTR-401","old_status":"online","new_status":"offline","logger":"app.services.device_service"}
 ```
 
+To trace a transition, supply the same safe ID on the request:
+
+```bash
+curl -i -X PATCH "http://127.0.0.1:8000/devices/RTR-401/status" \
+	-H "Content-Type: application/json" \
+	-H "X-Request-ID: lab-trace-401" \
+	-d '{"status":"offline"}'
+```
+
+The response echoes `X-Request-ID`. The `offline_alert_created`, `device_status_changed`, and `request_completed` events share that `request_id`; a repeated offline-to-offline PATCH does not create another alert or repeat the status-change events.
+
 `INFO` records successful workflow events and `request_completed`; `WARNING` records handled domain errors mapped to 404 or 409; `ERROR` records unexpected exceptions with their type and stack frames before the exception is re-raised to FastAPI. Uvicorn startup and access messages remain plain text.
 
 The JSON logger redacts top-level fields whose exact names are `password`, `token`, `api_key`, `authorization`, or `secret`, regardless of case. This is a last-resort safety net, not permission to log sensitive data. Developers must still avoid logging whole request bodies, personal data, and nested sensitive structures, which the processor does not inspect.
