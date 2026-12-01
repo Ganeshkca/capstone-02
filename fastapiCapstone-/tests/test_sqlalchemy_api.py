@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 
 import pytest
 from fastapi import Depends, FastAPI
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 import structlog
@@ -174,6 +175,28 @@ def test_request_completed_logs_template_status_duration_and_request_id(database
 	assert completed["status_code"] == 404
 	assert completed["duration_ms"] >= 0
 	assert "must-not-be-logged" not in repr(completed)
+
+
+def test_unexpected_error_response_keeps_request_id(database_engine) -> None:
+	def fail_service():
+		raise RuntimeError("test-only failure")
+
+	previous_override = app.dependency_overrides.get(get_device_service)
+	app.dependency_overrides[get_device_service] = fail_service
+	try:
+		client = TestClient(app, raise_server_exceptions=False)
+		response = client.get(
+			"/devices", headers={"X-Request-ID": "unexpected-trace-01"}
+		)
+	finally:
+		if previous_override is None:
+			app.dependency_overrides.pop(get_device_service, None)
+		else:
+			app.dependency_overrides[get_device_service] = previous_override
+
+	assert response.status_code == 500
+	assert response.text == "Internal Server Error"
+	assert response.headers["X-Request-ID"] == "unexpected-trace-01"
 
 
 def test_initial_offline_device_does_not_create_alert(database_engine) -> None:

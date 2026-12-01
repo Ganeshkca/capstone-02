@@ -4,7 +4,7 @@ from time import perf_counter
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 import structlog
 
 from app.db.database import Base, engine, get_session
@@ -51,6 +51,7 @@ async def echo_request_id(request: Request, call_next):
 	if request_id is None or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", request_id) is None:
 		request_id = uuid4().hex
 	structlog.contextvars.bind_contextvars(request_id=request_id)
+	request.state.request_id = request_id
 	started_at = perf_counter()
 	status_code = 500
 	path = request.url.path
@@ -102,6 +103,15 @@ async def device_not_found_handler(
 		device_id=_safe_device_id(error.device_id),
 	)
 	return JSONResponse(status_code=404, content={"detail": str(error)})
+
+
+@app.exception_handler(Exception)
+async def unexpected_error_handler(request: Request, error: Exception) -> PlainTextResponse:
+	return PlainTextResponse(
+		"Internal Server Error",
+		status_code=500,
+		headers={"X-Request-ID": request.state.request_id},
+	)
 
 
 app.include_router(devices_router)
