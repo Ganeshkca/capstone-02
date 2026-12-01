@@ -33,13 +33,13 @@ Run NetPulse from the project root with `python -m uvicorn app.main:app --reload
 `request_id` correlates events from one HTTP request. `device_id` identifies a persisted NetPulse device and can appear across many different requests. For example, an online-to-offline transition emits JSON similar to:
 
 ```json
-{"event":"device_status_changed","level":"info","timestamp":"2026-12-01T07:31:38.887109Z","request_id":"lab-trace-401","device_id":"RTR-401","old_status":"online","new_status":"offline","logger":"app.services.device_service"}
+{"event":"device_status_changed","level":"info","timestamp":"2026-12-01T08:46:33.516154Z","request_id":"lab-trace-401","device_id":"RTR-402","old_status":"online","new_status":"offline","logger":"app.services.device_service"}
 ```
 
 To trace a transition, supply the same safe ID on the request:
 
 ```bash
-curl -i -X PATCH "http://127.0.0.1:8000/devices/RTR-401/status" \
+curl -i -X PATCH "http://127.0.0.1:8000/devices/RTR-402/status" \
 	-H "Content-Type: application/json" \
 	-H "X-Request-ID: lab-trace-401" \
 	-d '{"status":"offline"}'
