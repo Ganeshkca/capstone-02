@@ -35,8 +35,33 @@ class DeviceService:
 		)
 		return self._repository.add_device(response)
 
-	def list(self) -> list[DeviceResponse]:
-		return self._repository.list_devices()
+	def list(
+		self,
+		search: str | None = None,
+		status: DeviceStatus | None = None,
+		device_type: DeviceType | None = None,
+		limit: int | None = None,
+		offset: int = 0,
+	) -> list[DeviceResponse]:
+		devices = self._repository.list_devices()
+		search_term = search.strip().casefold() if search is not None else ""
+		if search_term:
+			devices = [
+				device
+				for device in devices
+				if search_term in device.device_id.casefold()
+				or search_term in device.name.casefold()
+				or search_term in str(device.ip_address).casefold()
+			]
+
+		if status is not None:
+			devices = [device for device in devices if device.status == status]
+		if device_type is not None:
+			devices = [device for device in devices if device.device_type == device_type]
+
+		if limit is None:
+			return devices[offset:]
+		return devices[offset : offset + limit]
 
 	def get_device_summary(self) -> DeviceSummary:
 		devices = self._repository.list_devices()

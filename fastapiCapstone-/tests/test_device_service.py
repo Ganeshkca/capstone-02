@@ -1,4 +1,5 @@
 import pytest
+from pydantic import ValidationError
 
 from app.models import DeviceCreate
 from app.repositories.device_repository import InMemoryDeviceRepository
@@ -25,6 +26,17 @@ def make_device(device_id: str = "router-01", status: str = "online") -> DeviceC
     )
 
 
+@pytest.mark.parametrize("name", ["", " ", "\t\n"])
+def test_device_name_must_not_be_blank(name: str) -> None:
+    with pytest.raises(ValidationError):
+        DeviceCreate(
+            device_id="router-01",
+            name=name,
+            device_type="router",
+            ip_address="192.168.1.10",
+        )
+
+
 def test_registration(service_and_repository) -> None:
     service, _ = service_and_repository
 
@@ -34,6 +46,76 @@ def test_registration(service_and_repository) -> None:
     assert device.status == "online"
     assert service.get("router-01") == device
     assert service.list() == [device]
+
+
+def test_list_search_matches_device_id_name_and_ip_case_insensitively(service_and_repository) -> None:
+    service, _ = service_and_repository
+    service.register(make_device("RTR-01"))
+    service.register(
+        DeviceCreate(
+            device_id="switch-01",
+            name="Core switch",
+            device_type="switch",
+            ip_address="10.0.10.1",
+            status="offline",
+        )
+    )
+
+    assert [device.device_id for device in service.list(search="CORE")] == ["switch-01"]
+    assert [device.device_id for device in service.list(search="10.0.10")] == ["switch-01"]
+    assert [device.device_id for device in service.list(search="rtr-01")] == ["RTR-01"]
+    assert service.list(search="not-found") == []
+
+
+def test_list_combines_filters_and_preserves_order_and_offset(service_and_repository) -> None:
+    service, _ = service_and_repository
+    service.register(make_device("router-01", "online"))
+    service.register(
+        DeviceCreate(
+            device_id="switch-01",
+            name="Core switch",
+            device_type="switch",
+            ip_address="10.0.10.1",
+            status="offline",
+        )
+    )
+    service.register(make_device("router-02", "online"))
+    service.register(make_device("router-03", "offline"))
+    service.register(
+        DeviceCreate(
+            device_id="server-01",
+            name="Metrics server",
+            device_type="server",
+            ip_address="10.0.20.1",
+            status="online",
+        )
+    )
+
+    assert [
+        device.device_id
+        for device in service.list(status="online", device_type="router")
+    ] == ["router-01", "router-02"]
+    assert [device.device_id for device in service.list(status="offline")] == [
+        "switch-01",
+        "router-03",
+    ]
+    assert [device.device_id for device in service.list(device_type="router")] == [
+        "router-01",
+        "router-02",
+        "router-03",
+    ]
+    assert [device.device_id for device in service.list(device_type="switch")] == [
+        "switch-01"
+    ]
+    assert [device.device_id for device in service.list(device_type="server")] == [
+        "server-01"
+    ]
+    assert [device.device_id for device in service.list(limit=2, offset=1)] == [
+        "switch-01",
+        "router-02",
+    ]
+    assert service.list(offset=20) == []
+    assert service.list(limit=0) == []
 
 
 def test_empty_device_summary(service_and_repository) -> None:
