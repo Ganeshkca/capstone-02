@@ -1,4 +1,4 @@
-import type { Device, DeviceCreate, DeviceFilters } from "../types";
+import type { Device, DeviceAnalyticsResponse, DeviceCreate, DeviceFilters } from "../types";
 
 export class ApiError extends Error {
   constructor(
@@ -44,6 +44,12 @@ export async function fetchDevices(filters: DeviceFilters = {}): Promise<Device[
   const response = await fetch(query ? `/devices?${query}` : "/devices");
   if (!response.ok) throw await readError(response);
   return (await response.json()) as Device[];
+}
+
+export async function fetchDeviceAnalytics(): Promise<DeviceAnalyticsResponse> {
+  const response = await fetch("/analytics/devices");
+  if (!response.ok) throw await readError(response);
+  return (await response.json()) as DeviceAnalyticsResponse;
 }
 
 export async function registerDevice(device: DeviceCreate): Promise<Device> {

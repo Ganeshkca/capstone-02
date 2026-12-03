@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { ApiError, fetchDevices, registerDevice } from "./services/api";
-import type { Device, DeviceCreate, DeviceFilters, DeviceStatus, DeviceType } from "./types";
+import { ApiError, fetchDeviceAnalytics, fetchDevices, registerDevice } from "./services/api";
+import type { Device, DeviceAnalyticsResponse, DeviceCreate, DeviceFilters, DeviceStatus, DeviceType } from "./types";
 
 type DeviceForm = {
   device_id: string;
@@ -45,8 +45,11 @@ function errorMessage(error: unknown): string {
 function App() {
   const [devices, setDevices] = useState<Device[]>([]);
   const [inventory, setInventory] = useState<Device[]>([]);
+  const [analytics, setAnalytics] = useState<DeviceAnalyticsResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const [isAnalyticsLoading, setIsAnalyticsLoading] = useState(true);
+  const [analyticsError, setAnalyticsError] = useState("");
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<DeviceStatus | "">("");
@@ -59,6 +62,7 @@ function App() {
   const [notice, setNotice] = useState("");
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inventoryRequestId = useRef(0);
+  const analyticsRequestId = useRef(0);
 
   const filters = useMemo<DeviceFilters>(() => ({
     ...(debouncedSearch ? { search: debouncedSearch } : {}),
@@ -101,6 +105,27 @@ function App() {
     }
   }
 
+  async function refreshAnalytics() {
+    const requestId = ++analyticsRequestId.current;
+    setIsAnalyticsLoading(true);
+    setAnalyticsError("");
+    try {
+      const response = await fetchDeviceAnalytics();
+      if (requestId === analyticsRequestId.current) setAnalytics(response);
+    } catch (error) {
+      if (requestId === analyticsRequestId.current) setAnalyticsError(errorMessage(error));
+    } finally {
+      if (requestId === analyticsRequestId.current) setIsAnalyticsLoading(false);
+    }
+  }
+
+  const deviceTypeAnalytics = deviceTypes.map((type) => {
+    const typeTotal = analytics?.devices_by_type.find((item) => item.device_type === type)?.count ?? 0;
+    const online = inventory.filter((device) => device.device_type === type && device.status === "online").length;
+    const offline = inventory.filter((device) => device.device_type === type && device.status === "offline").length;
+    return { type, total: typeTotal, online, offline };
+  });
+
   useEffect(() => {
     const timeout = window.setTimeout(() => setDebouncedSearch(searchInput.trim()), 250);
     return () => window.clearTimeout(timeout);
@@ -109,6 +134,10 @@ function App() {
   useEffect(() => {
     void refreshInventory(filters);
   }, [filters]);
+
+  useEffect(() => {
+    void refreshAnalytics();
+  }, []);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -186,7 +215,7 @@ function App() {
       setForm(emptyForm);
       setFormErrors({});
       setNotice(`${created.name} was added to the inventory.`);
-      await refreshInventory();
+      await Promise.all([refreshInventory(), refreshAnalytics()]);
     } catch (error) {
       setSubmitError(errorMessage(error));
     } finally {
@@ -213,15 +242,112 @@ function App() {
         <section className="metrics" aria-label="Device summary">
           <article className="metric metric-total">
             <div className="metric-topline"><span>Total Devices</span><span className="metric-dot" /></div>
-            <strong>{isLoading && devices.length === 0 ? "—" : counts.total}</strong>
+            <strong>{analytics ? analytics.total_devices : "—"}</strong>
           </article>
           <article className="metric metric-online">
             <div className="metric-topline"><span>Online Devices</span><span className="metric-dot" /></div>
-            <strong>{isLoading && devices.length === 0 ? "—" : counts.online}</strong>
+            <strong>{analytics ? analytics.online_count : "—"}</strong>
           </article>
           <article className="metric metric-offline">
             <div className="metric-topline"><span>Offline Devices</span><span className="metric-dot" /></div>
-            <strong>{isLoading && devices.length === 0 ? "—" : counts.offline}</strong>
+            <strong>{analytics ? analytics.offline_count : "—"}</strong>
+          </article>
+        </section>
+
+        <section className="analytics-grid" aria-label="Device and alert analytics" aria-busy={isAnalyticsLoading}>
+          <article className="analytics-panel" aria-labelledby="device-analytics-title">
+            <div className="analytics-heading">
+              <div><p className="eyebrow">DEVICE ANALYTICS</p><h2 id="device-analytics-title">Fleet by type</h2></div>
+              {analytics && <span className="record-count">{analytics.total_devices} devices</span>}
+            </div>
+            {analyticsError ? (
+              <div className="analytics-state state-error" role="alert">
+                <span className="state-symbol" aria-hidden="true">!</span>
+                <div><strong>Analytics unavailable</strong><p>{analyticsError}</p></div>
+                <button className="button button-secondary" onClick={() => void refreshAnalytics()}>Retry</button>
+              </div>
+            ) : !analytics ? (
+              <div className="analytics-state" role={isAnalyticsLoading ? "status" : undefined}>
+                {isAnalyticsLoading ? <><span className="loader" /><span>Loading analytics…</span></> : "No analytics available."}
+              </div>
+            ) : analytics.total_devices === 0 ? (
+              <div className="analytics-state">No device analytics yet.</div>
+            ) : (
+              <div className="type-chart">
+                {deviceTypeAnalytics.map(({ type, total, online, offline }) => {
+                  const listedTotal = online + offline;
+                  const onlineWidth = listedTotal ? (online / listedTotal) * 100 : 0;
+                  const offlineWidth = listedTotal ? (offline / listedTotal) * 100 : 0;
+                  return (
+                    <div className="type-row" key={type}>
+                      <div className="type-row-heading"><span>{type[0].toUpperCase() + type.slice(1)}</span><strong>{total}</strong></div>
+                      <div className="stacked-bar" role="img" aria-label={`${type}: ${online} online, ${offline} offline`}>
+                        <span className="bar-online" style={{ width: `${onlineWidth}%` }} />
+                        <span className="bar-offline" style={{ width: `${offlineWidth}%` }} />
+                      </div>
+                      <div className="bar-legend"><span><i className="legend-online" />Online {online}</span><span><i className="legend-offline" />Offline {offline}</span></div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </article>
+
+          <article className="analytics-panel" aria-labelledby="alert-analytics-title">
+            <div className="analytics-heading">
+              <div><p className="eyebrow">ALERT ANALYTICS</p><h2 id="alert-analytics-title">Alert activity</h2></div>
+            </div>
+            {analyticsError ? (
+              <div className="analytics-state state-error" role="alert">
+                <span className="state-symbol" aria-hidden="true">!</span>
+                <div><strong>Analytics unavailable</strong><p>{analyticsError}</p></div>
+                <button className="button button-secondary" onClick={() => void refreshAnalytics()}>Retry</button>
+              </div>
+            ) : !analytics ? (
+              <div className="analytics-state" role={isAnalyticsLoading ? "status" : undefined}>
+                {isAnalyticsLoading ? <><span className="loader" /><span>Loading analytics…</span></> : "No analytics available."}
+              </div>
+            ) : (
+              <>
+                <div className="alert-summary">
+                  <div><span>Total alerts</span><strong>{analytics.total_alerts}</strong></div>
+                  <div><span>Repeated-alert devices</span><strong>{analytics.repeated_alert_devices.length}</strong></div>
+                </div>
+                <div className="alert-detail-grid">
+                  <section className="alert-detail" aria-labelledby="repeated-alerts-title">
+                    <h3 id="repeated-alerts-title">Repeated-alert devices</h3>
+                    {analytics.repeated_alert_devices.length === 0 ? (
+                      <p className="analytics-empty">No devices with repeated alerts.</p>
+                    ) : (
+                      <div className="alert-table-scroll"><table className="alert-table">
+                        <thead><tr><th scope="col">Device</th><th scope="col">Alerts</th></tr></thead>
+                        <tbody>{analytics.repeated_alert_devices.map((device) => (
+                          <tr key={device.device_id}>
+                            <td><strong>{device.device_name}</strong><small>{device.device_id}</small></td>
+                            <td>{device.alert_count}</td>
+                          </tr>
+                        ))}</tbody>
+                      </table></div>
+                    )}
+                  </section>
+                  <section className="alert-detail" aria-labelledby="latest-alerts-title">
+                    <h3 id="latest-alerts-title">Latest alerts</h3>
+                    {analytics.latest_alerts.length === 0 ? (
+                      <p className="analytics-empty">No alerts recorded.</p>
+                    ) : (
+                      <div className="latest-alert-list">
+                        {analytics.latest_alerts.map((alert) => (
+                          <article className="latest-alert" key={alert.alert_id}>
+                            <div><strong>{alert.device_name}</strong><time dateTime={alert.timestamp}>{new Date(alert.timestamp).toLocaleString()}</time></div>
+                            <p>{alert.message}</p>
+                          </article>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </div>
+              </>
+            )}
           </article>
         </section>
 

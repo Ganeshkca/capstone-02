@@ -1,14 +1,14 @@
 from fastapi import Depends, Request
 
-from app.repositories.device_repository import InMemoryDeviceRepository
+from app.repositories.contracts import DeviceRepository
 from app.services.device_service import DeviceService
 
 
-def get_device_repository(request: Request) -> InMemoryDeviceRepository:
+def get_device_repository(request: Request) -> DeviceRepository:
 	return request.app.state.device_repository
 
 
 def get_device_service(
-	repository: InMemoryDeviceRepository = Depends(get_device_repository),
+	repository: DeviceRepository = Depends(get_device_repository),
 ) -> DeviceService:
 	return DeviceService(repository)

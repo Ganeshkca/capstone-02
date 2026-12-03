@@ -2,3 +2,5 @@ fastapi
 uvicorn[standard]
 pydantic
 pytest
+SQLAlchemy>=2.0,<3.0
+httpx2

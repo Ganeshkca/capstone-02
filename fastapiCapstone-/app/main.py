@@ -1,15 +1,18 @@
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from app.repositories.device_repository import InMemoryDeviceRepository
+from app.database import SessionLocal, initialize_database
+from app.repositories.sqlite_device_repository import SQLiteDeviceRepository
+from app.routes.analytics import router as analytics_router
 from app.routes.alerts import router as alerts_router
 from app.routes.devices import router as devices_router
 from app.routes.health import router as health_router
 from app.services.device_service import DeviceAlreadyExistsError, DeviceNotFoundError
 
 
+initialize_database()
 app = FastAPI(title="Device API")
-app.state.device_repository = InMemoryDeviceRepository()
+app.state.device_repository = SQLiteDeviceRepository(SessionLocal)
 
 
 @app.exception_handler(DeviceAlreadyExistsError)
@@ -29,3 +32,4 @@ async def device_not_found_handler(
 app.include_router(devices_router)
 app.include_router(alerts_router)
 app.include_router(health_router)
+app.include_router(analytics_router)
