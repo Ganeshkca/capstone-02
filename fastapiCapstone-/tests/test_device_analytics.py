@@ -7,11 +7,13 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_database_session
+from app.db.models import UserRow
 from app.db_models import AlertRecord, DeviceRecord
 from app.dependencies import get_device_repository
 from app.main import app
 from app.repositories.analytics_repository import get_device_analytics
 from app.repositories.sqlite_device_repository import SQLiteDeviceRepository
+from app.security import create_access_token, hash_password, user_token_version
 
 
 @pytest.fixture
@@ -25,6 +27,14 @@ def session_factory():
 	factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 	yield factory
 	engine.dispose()
+
+
+def admin_headers(session_factory) -> dict[str, str]:
+	with session_factory() as session:
+		user = UserRow(username="analytics-admin", hashed_password=hash_password("test-password"), role="admin")
+		session.add(user)
+		session.commit()
+		return {"Authorization": f"Bearer {create_access_token(str(user.id), user_token_version(user))}"}
 
 
 def seed_analytics_data(session) -> None:
@@ -154,7 +164,7 @@ def test_analytics_endpoint_returns_json_contract(session_factory) -> None:
 
 	app.dependency_overrides[get_database_session] = override_database_session
 	try:
-		with TestClient(app) as client:
+		with TestClient(app, headers=admin_headers(session_factory)) as client:
 			response = client.get("/analytics/devices")
 	finally:
 		app.dependency_overrides.pop(get_database_session, None)
@@ -174,7 +184,7 @@ def test_existing_device_and_alert_endpoints_use_sqlite(session_factory) -> None
 	app.dependency_overrides[get_database_session] = override_database_session
 	app.dependency_overrides[get_device_repository] = lambda: repository
 	try:
-		with TestClient(app) as client:
+		with TestClient(app, headers=admin_headers(session_factory)) as client:
 			created = client.post(
 				"/devices",
 				json={

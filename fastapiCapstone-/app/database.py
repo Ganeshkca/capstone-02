@@ -29,6 +29,7 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False
 
 def initialize_database() -> None:
 	from app import db_models
+	from app.db import models
 
 	Base.metadata.create_all(bind=engine)
 	for table in Base.metadata.tables.values():

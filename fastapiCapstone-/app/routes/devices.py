@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, Query, status
 
+from app.auth import require_admin
 from app.dependencies import get_device_service
 from app.models import (
 	DeviceCreate,
@@ -21,6 +22,7 @@ router = APIRouter(prefix="/devices", tags=["devices"])
 	response_model=DeviceResponse,
 	status_code=status.HTTP_201_CREATED,
 	responses={409: {"description": "A device with this ID already exists"}},
+	dependencies=[Depends(require_admin)],
 )
 def register_device(
 	device: DeviceCreate,
@@ -85,6 +87,7 @@ async def probe_device(
 	"/{device_id}/status",
 	response_model=DeviceResponse,
 	responses={404: {"description": "Device not found"}},
+	dependencies=[Depends(require_admin)],
 )
 def update_device_status(
 	device_id: str,

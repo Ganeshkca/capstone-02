@@ -1,5 +1,19 @@
 export type DeviceType = "router" | "switch" | "server";
 export type DeviceStatus = "online" | "offline";
+export type UserRole = "admin" | "viewer";
+
+export interface UserProfile {
+  id: number;
+  username: string;
+  role: UserRole;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: "bearer";
+}
 
 export interface Device {
   device_id: string;

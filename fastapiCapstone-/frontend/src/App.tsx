@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { ApiError, fetchDeviceAnalytics, fetchDevices, registerDevice } from "./services/api";
+import { LogOut } from "lucide-react";
+import { useAuth } from "./AuthContext";
+import { LoginPage } from "./LoginPage";
+import { ApiError, fetchDeviceAnalytics, fetchDevices, registerDevice, updateDeviceStatus, type ApiSession } from "./services/api";
 import type { Device, DeviceAnalyticsResponse, DeviceCreate, DeviceFilters, DeviceStatus, DeviceType } from "./types";
+import type { UserProfile } from "./types";
 
 type DeviceForm = {
   device_id: string;
@@ -35,14 +39,19 @@ function isIPv4(value: string): boolean {
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.status === 409) return error.message;
-    if (error.status === 422) return `Check the submitted fields. ${error.message}`;
     return error.message;
   }
   return "Could not reach the NetPulse API. Check that the backend is running and try again.";
 }
 
 function App() {
+  const { user, session, signOut } = useAuth();
+  if (!user || !session) return <LoginPage />;
+  return <Dashboard user={user} session={session} onSignOut={signOut} />;
+}
+
+function Dashboard({ user, session, onSignOut }: { user: UserProfile; session: ApiSession; onSignOut: () => void }) {
+  const isAdmin = user.role === "admin";
   const [devices, setDevices] = useState<Device[]>([]);
   const [inventory, setInventory] = useState<Device[]>([]);
   const [analytics, setAnalytics] = useState<DeviceAnalyticsResponse | null>(null);
@@ -60,6 +69,8 @@ function App() {
   const [formErrors, setFormErrors] = useState<FormErrors>({});
   const [submitError, setSubmitError] = useState("");
   const [notice, setNotice] = useState("");
+  const [statusError, setStatusError] = useState("");
+  const [updatingDeviceId, setUpdatingDeviceId] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inventoryRequestId = useRef(0);
   const analyticsRequestId = useRef(0);
@@ -86,22 +97,22 @@ function App() {
     setIsLoading(true);
     setLoadError("");
     try {
-      const allDevicesRequest = fetchDevices();
+      const allDevicesRequest = fetchDevices({}, session);
       const hasActiveFilters = Object.keys(activeFilters).length > 0;
       const visibleDevicesRequest = hasActiveFilters
-        ? fetchDevices(activeFilters)
+        ? fetchDevices(activeFilters, session)
         : allDevicesRequest;
       const [allDevices, visibleDevices] = await Promise.all([
         allDevicesRequest,
         visibleDevicesRequest,
       ]);
-      if (requestId !== inventoryRequestId.current) return;
+      if (session.signal.aborted || requestId !== inventoryRequestId.current) return;
       setInventory(allDevices);
       setDevices(visibleDevices);
     } catch (error) {
-      if (requestId === inventoryRequestId.current) setLoadError(errorMessage(error));
+      if (!session.signal.aborted && requestId === inventoryRequestId.current) setLoadError(errorMessage(error));
     } finally {
-      if (requestId === inventoryRequestId.current) setIsLoading(false);
+      if (!session.signal.aborted && requestId === inventoryRequestId.current) setIsLoading(false);
     }
   }
 
@@ -110,12 +121,12 @@ function App() {
     setIsAnalyticsLoading(true);
     setAnalyticsError("");
     try {
-      const response = await fetchDeviceAnalytics();
-      if (requestId === analyticsRequestId.current) setAnalytics(response);
+      const response = await fetchDeviceAnalytics(session);
+      if (!session.signal.aborted && requestId === analyticsRequestId.current) setAnalytics(response);
     } catch (error) {
-      if (requestId === analyticsRequestId.current) setAnalyticsError(errorMessage(error));
+      if (!session.signal.aborted && requestId === analyticsRequestId.current) setAnalyticsError(errorMessage(error));
     } finally {
-      if (requestId === analyticsRequestId.current) setIsAnalyticsLoading(false);
+      if (!session.signal.aborted && requestId === analyticsRequestId.current) setIsAnalyticsLoading(false);
     }
   }
 
@@ -153,6 +164,7 @@ function App() {
   }, [notice]);
 
   function openForm() {
+    if (!isAdmin) return;
     setForm(emptyForm);
     setFormErrors({});
     setSubmitError("");
@@ -195,6 +207,7 @@ function App() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!isAdmin) return;
     const errors = validateForm();
     setFormErrors(errors);
     if (Object.keys(errors).length > 0 || !form.device_type) return;
@@ -210,16 +223,33 @@ function App() {
     setIsSubmitting(true);
     setSubmitError("");
     try {
-      const created = await registerDevice(payload);
+      const created = await registerDevice(payload, session);
+      if (session.signal.aborted) return;
       setIsDialogOpen(false);
       setForm(emptyForm);
       setFormErrors({});
       setNotice(`${created.name} was added to the inventory.`);
       await Promise.all([refreshInventory(), refreshAnalytics()]);
     } catch (error) {
-      setSubmitError(errorMessage(error));
+      if (!session.signal.aborted) setSubmitError(errorMessage(error));
     } finally {
-      setIsSubmitting(false);
+      if (!session.signal.aborted) setIsSubmitting(false);
+    }
+  }
+
+  async function handleStatusChange(device: Device, status: DeviceStatus) {
+    if (!isAdmin || status === device.status || updatingDeviceId) return;
+    setUpdatingDeviceId(device.device_id);
+    setStatusError("");
+    try {
+      await updateDeviceStatus(device.device_id, status, session);
+      if (session.signal.aborted) return;
+      setNotice(`${device.name} is ${status}.`);
+      await Promise.all([refreshInventory(), refreshAnalytics()]);
+    } catch (error) {
+      if (!session.signal.aborted) setStatusError(errorMessage(error));
+    } finally {
+      if (!session.signal.aborted) setUpdatingDeviceId(null);
     }
   }
 
@@ -231,10 +261,12 @@ function App() {
           <span className="brand-copy"><strong>NetPulse</strong><small>Network Monitoring Dashboard</small></span>
         </a>
         <div className="topbar-actions">
-          <button className="button button-primary" onClick={openForm}>
+          <div className="account-identity" title={user.username}><strong>{user.username}</strong><span>{user.role}</span></div>
+          {isAdmin && <button className="button button-primary" onClick={openForm}>
             <span className="plus-glyph" aria-hidden="true">+</span>
             Add Device
-          </button>
+          </button>}
+          <button className="logout-button" type="button" onClick={onSignOut} aria-label="Sign out" title="Sign out"><LogOut size={18} aria-hidden="true" /></button>
         </div>
       </header>
 
@@ -405,6 +437,8 @@ function App() {
             </span>
           </div>
 
+          {statusError && <div className="status-error" role="alert">{statusError}</div>}
+
           {loadError ? (
             <div className="state-panel state-error" role="alert">
               <span className="state-symbol" aria-hidden="true">!</span>
@@ -423,7 +457,7 @@ function App() {
             <div className="state-panel empty-state">
               <span className="empty-mark" aria-hidden="true">N</span>
               <div><strong>No devices registered</strong><p>Add a device to start building your inventory.</p></div>
-              <button className="button button-primary" onClick={openForm}>Add first device</button>
+              {isAdmin && <button className="button button-primary" onClick={openForm}>Add first device</button>}
             </div>
           ) : (
             <div className="table-scroll" aria-busy={isLoading}>
@@ -438,7 +472,11 @@ function App() {
                       <td data-label="Device Name"><div className="device-name">{device.name}</div></td>
                       <td data-label="Device Type"><span className="type-label">{device.device_type}</span></td>
                       <td data-label="IP Address"><code className="ip-address">{device.ip_address}</code></td>
-                      <td data-label="Status"><span className={`status status-${device.status}`}><span />{device.status}</span></td>
+                      <td data-label="Status">{isAdmin ? (
+                        <select className="status-select" aria-label={`Change status for ${device.name}`} value={device.status} disabled={Boolean(updatingDeviceId)} onChange={(event) => void handleStatusChange(device, event.target.value as DeviceStatus)}>
+                          <option value="online">Online</option><option value="offline">Offline</option>
+                        </select>
+                      ) : <span className={`status status-${device.status}`}><span />{device.status}</span>}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -457,7 +495,7 @@ function App() {
         <footer className="page-footer"><span>NETPULSE / DEVICE MANAGEMENT</span><span>Inventory updates from the live API</span></footer>
       </main>
 
-      <dialog
+      {isAdmin && <dialog
         className="device-dialog"
         ref={dialogRef}
         aria-labelledby="dialog-title"
@@ -513,7 +551,7 @@ function App() {
             </div>
           </form>
         </div>
-      </dialog>
+      </dialog>}
 
       <div className="toast" role="status" aria-live="polite" data-visible={Boolean(notice)}>{notice}</div>
     </div>

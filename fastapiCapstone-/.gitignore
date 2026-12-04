@@ -4,3 +4,7 @@ __pycache__/
 netpulse.db
 netpulse.db-shm
 netpulse.db-wal
+netpulse.db*.bak
+.env
+.env.*
+!.env.example
